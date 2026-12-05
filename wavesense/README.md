@@ -3,6 +3,13 @@
 大学课程「计算机编程」MVP：用矽典微 DEV202（1T2R，ICL1122）24GHz 毫米波雷达
 做单房间人体存在检测与灯控联动，全本地运行（不接云、不训 ML、不做原生 App）。
 
+## 项目信息
+
+- 小组：钱柯天 陈一诺 赵祈岳 陈渠梁 周亦乐
+- 本轮迭代主要完成：钱柯天（Qian Ketian）｜ GitHub：Chencu-vinegar
+- 代码仓库：https://github.com/Chencu-vinegar/mmwave_radar
+- 最近更新：2026-12-05
+
 ## 数据链路
 
 ```
