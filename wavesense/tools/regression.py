@@ -26,6 +26,37 @@ LABELS_PATH = os.path.join(ROOT, "tools", "regression_labels.json")
 
 FPS = 480
 
+# 标称场景 -> 期望动作级别（0 不动 / 1 小动 / 2 大动）；empty 为负样本不进分级矩阵
+EXPECT_LEVEL = {"rest": 0, "small": 1, "large": 2, "walk": 2}
+LEVEL_NAMES = ("不动", "小动", "大动")
+
+
+def parse_dist(name):
+    """从文件名解析距离桶（米），兼容 1p5m / 1.5m / 2.5m / 1m；无法识别返回 None。"""
+    import re
+    m = re.search(r"([0-9.]+)p([0-9])m", name)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}m"
+    m = re.search(r"([0-9.]+)m", name)
+    if m:
+        return f"{m.group(1)}m"
+    return None
+
+
+def parse_orient(name):
+    """从文件名解析朝向：front/正面、side/侧面、back/背对、抬头、低头；无法识别返回 None。"""
+    if "抬头" in name:
+        return "抬头"
+    if "低头" in name:
+        return "低头"
+    if "front" in name:
+        return "正面"
+    if "side" in name:
+        return "侧面"
+    if "back" in name:
+        return "背对"
+    return None
+
 
 def longest(seq, val):
     best = cur = 0
@@ -73,6 +104,7 @@ def replay(path, cfg):
         "present_ratio": present / n * 100 if n else 0,
         "enter": n_enter,
         "leave": n_leave,
+        "levels_count": list(levels),
         "levels": tuple(v / tot * 100 for v in levels),
         "longest_present": longest(seq, True),
         "longest_absent": longest(seq, False),
@@ -114,6 +146,22 @@ def main():
 
     # 汇总容器
     groups = {"empty": [], "rest": [], "small": [], "large": [], "walk": []}
+    # 分级混淆矩阵：matrix[标称级别][判定级别] 累计有人帧数
+    matrix = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    by_dist = {}    # 距离桶 -> [有人召回%]
+    by_orient = {}  # 朝向 -> [有人召回%]
+
+    def accumulate(scene, name, r):
+        exp = EXPECT_LEVEL.get(scene)
+        if exp is not None:
+            for lv, cnt in enumerate(r["levels_count"]):
+                matrix[exp][lv] += cnt
+        d = parse_dist(name)
+        if d:
+            by_dist.setdefault(d, []).append(r["present_ratio"])
+        o = parse_orient(name)
+        if o:
+            by_orient.setdefault(o, []).append(r["present_ratio"])
 
     print("=" * 110)
     print("【samples 原始段】")
@@ -127,6 +175,7 @@ def main():
             continue
         r = replay(path, cfg)
         groups[scene].append((fn, r))
+        accumulate(scene, fn, r)
         print(row(fn, scene, r, meta))
 
     print("=" * 110)
@@ -149,6 +198,7 @@ def main():
                 if not os.path.exists(path):
                     continue
                 r = replay(path, cfg)
+                accumulate(scene, it.get("source", it["file"]), r)
                 tot_n += r["n"]
                 tot_present += r["n"] * r["present_ratio"] / 100
                 for i in range(3):
@@ -185,6 +235,43 @@ def main():
     small = groups["small"]
     if small:
         print(f"小动样本 {len(small)} 段: 平均有人召回 {avg(small, 'present_ratio'):.1f}%")
+
+    # ---- 分级混淆矩阵（帧级，仅有人帧）----
+    print("=" * 110)
+    print("【分级混淆矩阵】行=标称级别，列=判定级别；单元格=该行有人帧内占比%，末列为有人帧总数")
+    header = f"{'标称\\判定':<14}{'不动':>9}{'小动':>9}{'大动':>9}{'有人帧':>10}"
+    print(header)
+    for i, name in enumerate(LEVEL_NAMES):
+        row_total = sum(matrix[i])
+        if row_total == 0:
+            continue
+        cells = "".join(f"{matrix[i][j] / row_total * 100:>8.1f}%" for j in range(3))
+        print(f"{name:<14}{cells}{row_total:>10}")
+
+    # ---- 按距离桶分层 ----
+    def _dist_key(bucket):
+        try:
+            return float(bucket.rstrip("m"))
+        except ValueError:
+            return 99.0
+
+    if by_dist:
+        print("=" * 110)
+        print("【按距离分层】有人召回（段均值）")
+        for bucket in sorted(by_dist, key=_dist_key):
+            vals = by_dist[bucket]
+            print(f"  {bucket:<6} {len(vals):>2}段  平均召回 {sum(vals) / len(vals):5.1f}%  "
+                  f"最低 {min(vals):5.1f}%")
+
+    # ---- 按朝向分层 ----
+    orient_order = ["正面", "侧面", "背对", "抬头", "低头"]
+    if by_orient:
+        print("=" * 110)
+        print("【按朝向分层】有人召回（段均值）")
+        for ori in [o for o in orient_order if o in by_orient]:
+            vals = by_orient[ori]
+            print(f"  {ori:<4} {len(vals):>2}段  平均召回 {sum(vals) / len(vals):5.1f}%  "
+                  f"最低 {min(vals):5.1f}%")
 
 
 if __name__ == "__main__":
